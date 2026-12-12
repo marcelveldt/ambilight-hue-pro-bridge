@@ -50,6 +50,8 @@ class PairedUser:
     clientkey: str
     devicetype: str
     created: str
+    # IP address the client paired from ("" => unknown).
+    address: str = ""
     # Name given in the web UI ("" => the UI shows the devicetype).
     name: str = ""
     # Whether this TV may open an outbound Hue Entertainment session.

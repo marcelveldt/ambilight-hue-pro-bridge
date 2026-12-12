@@ -233,7 +233,7 @@ class HueV1Emulator:
             return _error(6, "/api/", "parameter, devicetype, not available")
         devicetype = str(body["devicetype"])
         generate_clientkey = bool(body.get("generateclientkey", False))
-        user = self._pairing.create_user(devicetype, generate_clientkey=generate_clientkey)
+        user = self._pairing.pair(devicetype, request.remote, generate_clientkey=generate_clientkey)
         success: dict[str, str] = {"username": user.username}
         if generate_clientkey:
             success["clientkey"] = user.clientkey
