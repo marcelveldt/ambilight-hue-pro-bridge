@@ -143,6 +143,18 @@ async def test_pairing_returns_credentials(aiohttp_client, emulator_setup) -> No
     assert len(success["clientkey"]) == _USERNAME_LEN
 
 
+async def test_repeat_pairing_returns_the_same_username(aiohttp_client, emulator_setup) -> None:
+    """A client that pairs again (an Echo every few hours) gets its user back, no new one."""
+    app, store = emulator_setup
+    client = await aiohttp_client(app)
+    names = set()
+    for _ in range(3):
+        resp = await client.post("/api", json={"devicetype": "Echo"})
+        names.add((await resp.json())[0]["success"]["username"])
+    assert len(names) == len(store.config.users) == 1
+    assert store.config.users[0].address == "127.0.0.1"
+
+
 async def test_lights_require_authorization(aiohttp_client, emulator_setup) -> None:
     """An unknown username gets an unauthorized error."""
     app, _store = emulator_setup
