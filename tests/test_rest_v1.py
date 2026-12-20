@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -14,6 +15,8 @@ from ambilight_hue_bridge.config.store import ConfigStore
 from ambilight_hue_bridge.const import VERBOSE
 from ambilight_hue_bridge.emulator.pairing import PairingManager
 from ambilight_hue_bridge.emulator.rest_v1 import HueV1Emulator, log_requests
+from ambilight_hue_bridge.engine.engine import Engine
+from tests.test_engine import _configured_store, _FakeSession
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -459,3 +462,56 @@ async def test_full_config_reports_local_time_zone(
     local = datetime.fromisoformat(config["localtime"])
     expected = utc.astimezone(ZoneInfo("Europe/Kyiv")).replace(tzinfo=None)
     assert abs((local - expected).total_seconds()) < 5
+
+
+def _emulator_with_real_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[web.Application, Engine]:
+    """Build a v1 emulator wired to a real engine whose outbound sessions are faked."""
+    monkeypatch.setattr("ambilight_hue_bridge.outbound.backend.EntertainmentSession", _FakeSession)
+    monkeypatch.setattr("ambilight_hue_bridge.engine.engine.IDLE_TIMEOUT_S", 0.2)
+    store = _configured_store(tmp_path)
+    engine = Engine(store)
+    emulator = HueV1Emulator(
+        store=store,
+        pairing=PairingManager(store),
+        host_ip="1.2.3.4",
+        mac="aabbccddeeff",
+        http_port=80,
+        engine=engine,
+    )
+    app = web.Application(middlewares=[log_requests])
+    emulator.register(app)
+    return app, engine
+
+
+async def test_rest_light_commands_do_not_keep_a_lapsed_stream_active(
+    aiohttp_client, tmp_path, monkeypatch
+) -> None:
+    """Identify and light-state REST calls are not stream frames and do not revive a grant."""
+    app, engine = _emulator_with_real_engine(tmp_path, monkeypatch)
+    client = await aiohttp_client(app)
+    await client.put("/api/tv1/groups/200", json={"stream": {"active": True}})
+    await asyncio.sleep(0.3)
+
+    await client.put("/api/tv1/lights/1/state", json={"alert": "select"})
+    await client.put("/api/tv1/lights/1/state", json={"on": True, "bri": 200})
+    group = await (await client.get("/api/tv1/groups/200")).json()
+    assert group["stream"]["active"] is False
+    assert group["stream"]["owner"] is None
+    await engine.stop()
+
+
+async def test_stream_frames_keep_the_grant_active(aiohttp_client, tmp_path, monkeypatch) -> None:
+    """HueStream frames from the owner keep its activation alive past the activation grace."""
+    app, engine = _emulator_with_real_engine(tmp_path, monkeypatch)
+    client = await aiohttp_client(app)
+    await client.put("/api/tv1/groups/200", json={"stream": {"active": True}})
+    for _ in range(4):
+        await asyncio.sleep(0.1)
+        engine.submit_color("tv1", "1", (65535, 0, 0), streamed=True)
+
+    group = await (await client.get("/api/tv1/groups/200")).json()
+    assert group["stream"]["active"] is True
+    assert group["stream"]["owner"] == "tv1"
+    await engine.stop()

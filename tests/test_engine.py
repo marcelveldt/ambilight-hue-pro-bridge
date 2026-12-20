@@ -1949,7 +1949,7 @@ def test_tv_counts_as_receiving_only_within_idle_timeout(tmp_path: Path) -> None
     """A TV is receiving while its last activation or frame is younger than the idle timeout."""
     engine = Engine(_configured_store(tmp_path))
     assert not engine.is_receiving("tv1")
-    engine._last_updates["tv1"] = time.monotonic()
+    engine._last_streamed["tv1"] = time.monotonic()
     assert engine.is_receiving("tv1")
-    engine._last_updates["tv1"] = time.monotonic() - IDLE_TIMEOUT_S - 1.0
+    engine._last_streamed["tv1"] = time.monotonic() - IDLE_TIMEOUT_S - 1.0
     assert not engine.is_receiving("tv1")

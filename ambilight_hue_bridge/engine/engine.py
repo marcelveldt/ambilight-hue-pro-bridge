@@ -91,6 +91,9 @@ class Engine:
         self._interval = 1.0 / max(1, rate)
         self._owner_buffers: dict[str, ColorBuffer] = {}
         self._last_updates: dict[str, float] = {}
+        # Stream activations and HueStream frames only: REST light commands (identify, on/bri)
+        # are not stream traffic, so they must not keep a TV counted as streaming.
+        self._last_streamed: dict[str, float] = {}
         self._active_owners: set[str] = set()
         self._request_order: dict[str, int] = {}
         self._next_request_order = 0
@@ -119,11 +122,11 @@ class Engine:
 
     def is_receiving(self, owner: str) -> bool:
         """
-        Return whether a TV activated its stream or sent a color within the idle timeout.
+        Return whether a TV activated its stream or sent a HueStream frame within the idle timeout.
 
         :param owner: The paired username to check.
         """
-        last = self._last_updates.get(owner)
+        last = self._last_streamed.get(owner)
         return last is not None and time.monotonic() - last < IDLE_TIMEOUT_S
 
     def submit_color(
@@ -148,6 +151,7 @@ class Engine:
         self._last_updates[owner] = now
         self._remember_request(owner)
         if streamed:
+            self._last_streamed[owner] = now
             self._mark_streaming(owner)
         if not self._logged_submit:
             self._logged_submit = True
@@ -211,7 +215,7 @@ class Engine:
         user = paired_user(self._store, owner)
         if user is None:
             return False
-        self._last_updates[owner] = time.monotonic()
+        self._last_updates[owner] = self._last_streamed[owner] = time.monotonic()
         self._remember_request(owner)
         self._mark_streaming(owner)
         slot = self._slot_for(owner)
@@ -255,6 +259,7 @@ class Engine:
         self._active_owners.discard(owner)
         self._request_order.pop(owner, None)
         self._last_updates.pop(owner, None)
+        self._last_streamed.pop(owner, None)
         self._owner_buffers.pop(owner, None)
         self._identify.pop(owner, None)
         self._fast_tvs.discard(owner)
