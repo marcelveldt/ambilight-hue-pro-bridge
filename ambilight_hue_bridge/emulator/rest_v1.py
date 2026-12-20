@@ -522,6 +522,7 @@ class HueV1Emulator:
 
     def _groups_dict(self, user: str, lights: list[VirtualLight]) -> dict[str, Any]:
         """Build the ``{id: group}`` mapping, including the implicit group 0."""
+        self._expire_stale_streams(user)
         return {"0": self._group_zero(lights), **self._groups.get(user, {})}
 
     def _group_by_id(
@@ -533,11 +534,30 @@ class HueV1Emulator:
         """Return a group by id (including group 0), or None."""
         if group_id == "0":
             return self._group_zero(lights)
+        self._expire_stale_streams(user)
         return self._groups.get(user, {}).get(group_id)
 
     def _user_groups(self, user: str) -> dict[str, dict[str, Any]]:
         """Return one paired TV's group store, creating it on first write."""
         return self._groups.setdefault(user, {})
+
+    def _expire_stale_streams(self, user: str) -> None:
+        """
+        Drop a TV's stream activation once it stops streaming, as a real bridge does.
+
+        :param user: The paired username whose groups are about to be read.
+        """
+        # Without this, a TV that lost power mid-stream (so never sent active=false) reads its
+        # own stale activation back after booting, as if it were still streaming.
+        if self._engine is None:
+            return
+        for group in self._groups.get(user, {}).values():
+            stream = group.get("stream")
+            if not isinstance(stream, dict) or not stream.get("active"):
+                continue
+            if not self._engine.is_receiving(stream.get("owner") or user):
+                stream["active"] = False
+                stream["owner"] = None
 
     def _group_zero(self, lights: list[VirtualLight]) -> dict[str, Any]:
         """Build the implicit 'all lights' group 0."""

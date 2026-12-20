@@ -117,6 +117,15 @@ class Engine:
         """Return the paired usernames that own an active (or opening) outbound stream."""
         return frozenset(slot.owner for slot in self._slots.values() if slot.owner is not None)
 
+    def is_receiving(self, owner: str) -> bool:
+        """
+        Return whether a TV activated its stream or sent a color within the idle timeout.
+
+        :param owner: The paired username to check.
+        """
+        last = self._last_updates.get(owner)
+        return last is not None and time.monotonic() - last < IDLE_TIMEOUT_S
+
     def submit_color(
         self, owner: str, light_id: str, rgb: tuple[int, int, int], *, streamed: bool = False
     ) -> None:

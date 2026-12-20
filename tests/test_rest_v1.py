@@ -58,10 +58,12 @@ class _FakeEngine:
         self.released: list[str] = []
         self.colors: list[tuple[str, str]] = []
         self.identified: list[tuple[str, str, bool]] = []
+        self.receiving: set[str] = set()
 
     def start_stream(self, owner: str) -> bool:
         if owner in self.denied:
             return False
+        self.receiving.add(owner)
         self.stream_owners = frozenset({owner})
         self.is_streaming = True
         self.started.append(owner)
@@ -74,6 +76,9 @@ class _FakeEngine:
 
     def release_stream(self, owner: str) -> None:
         self.released.append(owner)
+
+    def is_receiving(self, owner: str) -> bool:
+        return owner in self.receiving
 
     def submit_color(self, owner: str, light_id: str, _rgb: tuple[int, int, int]) -> None:
         self.colors.append((owner, light_id))
@@ -409,3 +414,28 @@ async def test_request_log_redacts_the_home_assistant_token(
     assert "s3cret" not in caplog.text
     assert "<redacted>" in caplog.text
     assert '"enabled": true' in caplog.text
+
+
+async def test_stream_grant_lapses_when_tv_stops_sending(aiohttp_client, tmp_path) -> None:
+    """Like a real bridge, an activation the TV no longer streams to reads back as inactive."""
+    app, store, engine = _build_emulator_with_engine(tmp_path)
+    store.config.users = [_assigned_user("u1")]
+    client = await aiohttp_client(app)
+    await client.put("/api/u1/groups/200", json={"stream": {"active": True}})
+
+    engine.receiving.discard("u1")
+    group = await (await client.get("/api/u1/groups/200")).json()
+    assert group["stream"]["active"] is False
+    assert group["stream"]["owner"] is None
+
+
+async def test_stream_grant_stays_while_tv_streams(aiohttp_client, tmp_path) -> None:
+    """An activation stays visible to its owner while the TV keeps streaming."""
+    app, store, _engine = _build_emulator_with_engine(tmp_path)
+    store.config.users = [_assigned_user("u1")]
+    client = await aiohttp_client(app)
+    await client.put("/api/u1/groups/200", json={"stream": {"active": True}})
+
+    group = await (await client.get("/api/u1/groups/200")).json()
+    assert group["stream"]["active"] is True
+    assert group["stream"]["owner"] == "u1"
