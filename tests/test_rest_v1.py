@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 import pytest
 from aiohttp import web
@@ -439,3 +441,21 @@ async def test_stream_grant_stays_while_tv_streams(aiohttp_client, tmp_path) -> 
     group = await (await client.get("/api/u1/groups/200")).json()
     assert group["stream"]["active"] is True
     assert group["stream"]["owner"] == "u1"
+
+
+async def test_full_config_reports_local_time_zone(
+    aiohttp_client, emulator_setup, monkeypatch
+) -> None:
+    """Like a real bridge, the config carries the host's Olson zone and local time in it."""
+    monkeypatch.setenv("TZ", "Europe/Kyiv")
+    app, _store = emulator_setup
+    client = await aiohttp_client(app)
+    user = (await (await client.post("/api", json={"devicetype": "unit"})).json())[0]["success"][
+        "username"
+    ]
+    config = await (await client.get(f"/api/{user}/config")).json()
+    assert config["timezone"] == "Europe/Kyiv"
+    utc = datetime.fromisoformat(config["UTC"]).replace(tzinfo=UTC)
+    local = datetime.fromisoformat(config["localtime"])
+    expected = utc.astimezone(ZoneInfo("Europe/Kyiv")).replace(tzinfo=None)
+    assert abs((local - expected).total_seconds()) < 5
