@@ -93,3 +93,11 @@ def test_msearch_for_one_variant_gets_only_that_variant() -> None:
         server.datagram_received(_msearch(search_target), ("9.9.9.9", 1900))
         assert len(transport.sent) == 1, search_target
         assert f"ST: {search_target}\r\n" in transport.sent[0][0].decode()
+
+
+def test_msearch_target_is_matched_case_insensitively() -> None:
+    """The descriptor spells the device type ``Basic:1``, so a search for that is answered too."""
+    server, transport = _server_with_transport()
+    server.datagram_received(_msearch("urn:schemas-upnp-org:device:Basic:1"), ("9.9.9.9", 1900))
+    assert len(transport.sent) == 1
+    assert "ST: urn:schemas-upnp-org:device:basic:1\r\n" in transport.sent[0][0].decode()

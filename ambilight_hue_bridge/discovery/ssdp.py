@@ -194,7 +194,7 @@ class SSDPServer(asyncio.DatagramProtocol):
         # devices' discovery (DLNA, DIAL, Chromecast) find a "Hue bridge" and fetch its descriptor.
         responses: list[bytes] = []
         for search_target, usn in self._variants():
-            if requested not in ("ssdp:all", search_target):
+            if requested.lower() not in ("ssdp:all", search_target.lower()):
                 continue
             message = (
                 "HTTP/1.1 200 OK\r\n"
