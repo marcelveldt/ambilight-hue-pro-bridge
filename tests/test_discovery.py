@@ -30,8 +30,8 @@ def test_description_contains_bridge_identity() -> None:
 
 
 def test_search_responses_carry_all_variants() -> None:
-    """M-SEARCH responses carry the bridge id, LOCATION and all three ST variants."""
-    text = "".join(response.decode() for response in _server()._search_responses())
+    """An ssdp:all search gets the bridge id, LOCATION and all three ST variants."""
+    text = "".join(response.decode() for response in _server()._search_responses("ssdp:all"))
     assert "hue-bridgeid: AABBCCFFFEDDEEFF" in text
     assert "LOCATION: http://1.2.3.4:80/description.xml" in text
     assert "ST: upnp:rootdevice" in text

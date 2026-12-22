@@ -76,19 +76,20 @@ class SSDPServer(asyncio.DatagramProtocol):
         if "ssdp:discover" not in message:
             LOGGER.log(VERBOSE, "SSDP ignored non-discover datagram from %s:%d", addr[0], addr[1])
             return
-        search_target = _header_value(message, "ST") or "?"
+        search_target = _header_value(message, "ST") or ""
+        responses = self._search_responses(search_target)
         # VERBOSE: every UPnP device on the LAN M-SEARCHes constantly, so this is firehose noise.
         # The startup "listening/joined" lines stay at INFO.
         LOGGER.log(
             VERBOSE,
-            "SSDP M-SEARCH from %s:%d (ST=%s) - responding",
+            "SSDP M-SEARCH from %s:%d (ST=%s) - %s",
             addr[0],
             addr[1],
-            search_target,
+            search_target or "?",
+            "responding" if responses else "not ours, ignored",
         )
-        if self._transport is None:
+        if self._transport is None or not responses:
             return
-        responses = self._search_responses()
         for response in responses:
             self._transport.sendto(response, addr)
         LOGGER.log(
@@ -183,10 +184,18 @@ class SSDPServer(asyncio.DatagramProtocol):
         """Return the descriptor LOCATION URL."""
         return f"http://{self._host_ip}:{self._http_port}/description.xml"
 
-    def _search_responses(self) -> list[bytes]:
-        """Build the M-SEARCH 200 OK responses (one per ST variant)."""
+    def _search_responses(self, requested: str) -> list[bytes]:
+        """
+        Build the M-SEARCH 200 OK responses for the requested search target.
+
+        :param requested: The ST header of the M-SEARCH; ``ssdp:all`` gets every variant.
+        """
+        # A real bridge answers only searches for itself; answering every ST makes other
+        # devices' discovery (DLNA, DIAL, Chromecast) find a "Hue bridge" and fetch its descriptor.
         responses: list[bytes] = []
         for search_target, usn in self._variants():
+            if requested.lower() not in ("ssdp:all", search_target.lower()):
+                continue
             message = (
                 "HTTP/1.1 200 OK\r\n"
                 f"HOST: {SSDP_MCAST_ADDR}:{SSDP_PORT}\r\n"

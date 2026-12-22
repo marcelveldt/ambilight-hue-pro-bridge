@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import suppress
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import orjson
 from aiohttp import web
@@ -60,6 +63,27 @@ async def _read_json(request: web.Request) -> dict[str, Any]:
 def _now() -> str:
     """Return the current UTC time as a Hue-style timestamp."""
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _system_zone_name() -> str:
+    """Return the host's Olson zone name from /etc/localtime, or an empty string."""
+    with suppress(OSError):
+        target = str(Path("/etc/localtime").resolve())
+        if "/zoneinfo/" in target:
+            return target.split("/zoneinfo/", 1)[1]
+    return ""
+
+
+_SYSTEM_ZONE_NAME = _system_zone_name()
+
+
+def _host_zone() -> ZoneInfo:
+    """Return the host's time zone (``TZ``, then /etc/localtime), falling back to UTC."""
+    for name in (os.environ.get("TZ", "").lstrip(":"), _SYSTEM_ZONE_NAME):
+        if name:
+            with suppress(ZoneInfoNotFoundError, ValueError):
+                return ZoneInfo(name)
+    return ZoneInfo("Etc/UTC")
 
 
 def _coerce_light_state(state: dict[str, Any], body: dict[str, Any]) -> None:
@@ -522,6 +546,7 @@ class HueV1Emulator:
 
     def _groups_dict(self, user: str, lights: list[VirtualLight]) -> dict[str, Any]:
         """Build the ``{id: group}`` mapping, including the implicit group 0."""
+        self._expire_stale_streams(user)
         return {"0": self._group_zero(lights), **self._groups.get(user, {})}
 
     def _group_by_id(
@@ -533,11 +558,30 @@ class HueV1Emulator:
         """Return a group by id (including group 0), or None."""
         if group_id == "0":
             return self._group_zero(lights)
+        self._expire_stale_streams(user)
         return self._groups.get(user, {}).get(group_id)
 
     def _user_groups(self, user: str) -> dict[str, dict[str, Any]]:
         """Return one paired TV's group store, creating it on first write."""
         return self._groups.setdefault(user, {})
+
+    def _expire_stale_streams(self, user: str) -> None:
+        """
+        Drop a TV's stream activation once it stops streaming, as a real bridge does.
+
+        :param user: The paired username whose groups are about to be read.
+        """
+        # Without this, a TV that lost power mid-stream (so never sent active=false) reads its
+        # own stale activation back after booting, as if it were still streaming.
+        if self._engine is None:
+            return
+        for group in self._groups.get(user, {}).values():
+            stream = group.get("stream")
+            if not isinstance(stream, dict) or not stream.get("active"):
+                continue
+            if not self._engine.is_receiving(stream.get("owner") or user):
+                stream["active"] = False
+                stream["owner"] = None
 
     def _group_zero(self, lights: list[VirtualLight]) -> dict[str, Any]:
         """Build the implicit 'all lights' group 0."""
@@ -590,6 +634,8 @@ class HueV1Emulator:
 
     def _full_config(self) -> dict[str, Any]:
         """Build the authenticated full config payload."""
+        zone = _host_zone()
+        now = datetime.now(UTC)
         config = self._short_config()
         config.update(
             {
@@ -598,9 +644,9 @@ class HueV1Emulator:
                 "gateway": self._host_ip,
                 "proxyaddress": "none",
                 "proxyport": 0,
-                "UTC": _now(),
-                "localtime": _now(),
-                "timezone": "Etc/UTC",
+                "UTC": now.strftime("%Y-%m-%dT%H:%M:%S"),
+                "localtime": now.astimezone(zone).strftime("%Y-%m-%dT%H:%M:%S"),
+                "timezone": zone.key,
                 "dhcp": True,
                 "linkbutton": False,
                 "portalservices": False,

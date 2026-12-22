@@ -55,3 +55,49 @@ def test_non_discover_datagram_is_ignored() -> None:
     server, transport = _server_with_transport()
     server.datagram_received(b"NOTIFY * HTTP/1.1\r\nNTS: ssdp:alive\r\n\r\n", ("9.9.9.9", 1900))
     assert transport.sent == []
+
+
+def _msearch(search_target: str) -> bytes:
+    """Build an ssdp:discover M-SEARCH for the given search target."""
+    return (
+        f'M-SEARCH * HTTP/1.1\r\nMAN: "ssdp:discover"\r\nMX: 2\r\nST: {search_target}\r\n\r\n'
+    ).encode()
+
+
+def test_msearch_for_other_device_type_is_not_answered() -> None:
+    """A search for another device type (e.g. a DLNA media server) gets no Hue reply."""
+    server, transport = _server_with_transport()
+    server.datagram_received(
+        _msearch("urn:schemas-upnp-org:device:MediaServer:1"), ("9.9.9.9", 1900)
+    )
+    assert transport.sent == []
+
+
+def test_msearch_without_search_target_is_not_answered() -> None:
+    """An M-SEARCH without an ST header is malformed and gets no reply."""
+    server, transport = _server_with_transport()
+    server.datagram_received(
+        b'M-SEARCH * HTTP/1.1\r\nMAN: "ssdp:discover"\r\n\r\n', ("9.9.9.9", 1900)
+    )
+    assert transport.sent == []
+
+
+def test_msearch_for_one_variant_gets_only_that_variant() -> None:
+    """A search for one of the bridge's own targets is answered once, with that target."""
+    for search_target in (
+        "upnp:rootdevice",
+        "uuid:2f402f80-da50-11e1-9b23-aabbccddeeff",
+        "urn:schemas-upnp-org:device:basic:1",
+    ):
+        server, transport = _server_with_transport()
+        server.datagram_received(_msearch(search_target), ("9.9.9.9", 1900))
+        assert len(transport.sent) == 1, search_target
+        assert f"ST: {search_target}\r\n" in transport.sent[0][0].decode()
+
+
+def test_msearch_target_is_matched_case_insensitively() -> None:
+    """The descriptor spells the device type ``Basic:1``, so a search for that is answered too."""
+    server, transport = _server_with_transport()
+    server.datagram_received(_msearch("urn:schemas-upnp-org:device:Basic:1"), ("9.9.9.9", 1900))
+    assert len(transport.sent) == 1
+    assert "ST: urn:schemas-upnp-org:device:basic:1\r\n" in transport.sent[0][0].decode()

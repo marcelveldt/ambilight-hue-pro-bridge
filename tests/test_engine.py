@@ -16,7 +16,7 @@ from ambilight_hue_bridge.config.models import (
     ZigbeeLightRef,
 )
 from ambilight_hue_bridge.config.store import ConfigStore
-from ambilight_hue_bridge.engine.engine import Engine, _resource_key
+from ambilight_hue_bridge.engine.engine import IDLE_TIMEOUT_S, Engine, _resource_key
 from ambilight_hue_bridge.engine.ingest import ColorBuffer
 from ambilight_hue_bridge.engine.mapping import map_to_commands
 from ambilight_hue_bridge.outbound.backend import (
@@ -1943,3 +1943,13 @@ async def test_waiting_for_a_zigbee_lane_is_not_a_denial(tmp_path: Path, monkeyp
     await _pump(engine, ["high", "peer", "low", "third"], 10)
     assert engine.stream_owners == {"high", "peer"}
     await engine.stop()
+
+
+def test_tv_counts_as_receiving_only_within_idle_timeout(tmp_path: Path) -> None:
+    """A TV is receiving while its last activation or frame is younger than the idle timeout."""
+    engine = Engine(_configured_store(tmp_path))
+    assert not engine.is_receiving("tv1")
+    engine._last_streamed["tv1"] = time.monotonic()
+    assert engine.is_receiving("tv1")
+    engine._last_streamed["tv1"] = time.monotonic() - IDLE_TIMEOUT_S - 1.0
+    assert not engine.is_receiving("tv1")
