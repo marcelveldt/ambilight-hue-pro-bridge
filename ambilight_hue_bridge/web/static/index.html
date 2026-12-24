@@ -113,6 +113,22 @@
     </div>
   </section>
 
+  <h2>Zigbee2MQTT (for Zigbee lamps)</h2>
+  <p class="muted">
+    Only needed when your Hue lamps are on Zigbee2MQTT. Install its hue_entertainment_bridge
+    extension first, then enter the address of the machine that runs Zigbee2MQTT.
+  </p>
+  <div class="card">
+    <div class="row">
+      <input id="z2m-url" type="text" placeholder="IP address of Zigbee2MQTT"
+             aria-label="Zigbee2MQTT address" style="flex:1" />
+      <label>Max. frames/s <input id="z2m-rate" type="number" min="1" max="25" step="1"
+             style="width:4rem" /></label>
+      <button class="primary" id="z2m-save" onclick="saveZigbee2Mqtt()">Save</button>
+    </div>
+    <span class="muted" id="z2m-status"></span>
+  </div>
+
   <h2>② TVs</h2>
   <p class="muted">
     Every TV that paired with this bridge shows up here. Choose which lights it controls.
@@ -140,6 +156,7 @@ const TWO_BRIDGE_HELP =
 // The ZHA lamps and Home Assistant connection, loaded on page load and after saving the
 // connection - not on the TV poll, as listing the lamps queries Home Assistant.
 let zigbee = { available: false, reason: "", lights: [] };
+let zigbee2mqtt = { url: "", max_rate_hz: 10 };
 let homeAssistant = { addon: false, available: false, url: "", token_set: false };
 let bridges = [];
 // Whether the pairing form stays open although a bridge is already paired.
@@ -291,10 +308,18 @@ async function loadHomeAssistant() {
     : "Access token";
 }
 
+async function loadZigbee2Mqtt() {
+  zigbee2mqtt = await api("cfg/zigbee2mqtt");
+  document.getElementById("z2m-url").value = zigbee2mqtt.url;
+  document.getElementById("z2m-rate").value = zigbee2mqtt.max_rate_hz;
+}
+
 function renderZigbeeState() {
   const lampCount = zigbee.lights.length;
   const found = `${lampCount} Hue lamp${lampCount === 1 ? "" : "s"}`;
-  const status = document.getElementById("ha-status");
+  document.getElementById("ha-status").textContent = "";
+  document.getElementById("z2m-status").textContent = "";
+  const status = document.getElementById(zigbee2mqtt.url ? "z2m-status" : "ha-status");
   status.className = zigbee.available || !homeAssistant.available ? "muted" : "error";
   status.textContent = zigbee.available ? `Connected: ${found} found.` : zigbee.reason;
   document.getElementById("intro-zigbee").hidden = !zigbee.available;
@@ -305,6 +330,28 @@ function renderZigbeeState() {
   document.getElementById("info-zigbee").textContent = zigbee.available
     ? `Available: ${found}`
     : "Not available. " + zigbee.reason;
+}
+
+async function saveZigbee2Mqtt() {
+  const status = document.getElementById("z2m-status");
+  status.className = "muted";
+  status.textContent = "Connecting…";
+  try {
+    await api("cfg/zigbee2mqtt", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: document.getElementById("z2m-url").value.trim(),
+        max_rate_hz: Number(document.getElementById("z2m-rate").value),
+      }),
+    });
+    await Promise.all([loadZigbee2Mqtt(), loadHomeAssistant(), loadZigbee()]);
+    renderZigbeeState();
+    await loadTvs();
+  } catch (e) {
+    status.className = "error";
+    status.textContent = String(e.message || e);
+  }
 }
 
 async function saveHomeAssistant() {
@@ -352,7 +399,7 @@ function renderZigbeeLamps(tv) {
   const selected = tv.zigbee_lights.map((lamp) => lamp.ieee);
   const zones = new Map(tv.zigbee_lights.map((lamp) => [lamp.ieee, lamp.zones]));
   const known = new Set(zigbee.lights.map((lamp) => lamp.ieee));
-  // Selected lamps that ZHA no longer lists stay visible so they can be unticked.
+  // Selected lamps that are no longer listed stay visible so they can be unticked.
   const lamps = zigbee.lights.concat(
     tv.zigbee_lights.filter((lamp) => !known.has(lamp.ieee))
       .map((lamp) => ({ ieee: lamp.ieee, name: lamp.name || "Unknown lamp", area: "", missing: true })),
@@ -365,11 +412,11 @@ function renderZigbeeLamps(tv) {
       + `${checked ? " checked" : ""}${!checked && full ? " disabled" : ""}/> ${esc(lamp.name)}`
       + (lamp.area ? ` <span class="muted">${esc(lamp.area)}</span>` : "")
       + (zoneCount > 1 ? ` <span class="muted">${esc(zoneCount)} zones</span>` : "")
-      + (lamp.missing ? ' <span class="error">missing in Home Assistant</span>' : "")
+      + (lamp.missing ? ' <span class="error">missing</span>' : "")
       + `</label>`;
   }).join("");
   const empty = zigbee.available
-    ? `<span class="muted">No Hue colour lamps that support entertainment found in Home Assistant's Zigbee (ZHA).</span>`
+    ? `<span class="muted">No Hue colour lamps that support entertainment found on your Zigbee network.</span>`
     : "";
   const reason = zigbee.available ? "" : `<span class="error">${esc(zigbee.reason)}</span>`;
   return `<div class="field"><span class="label">Lamps (pick up to ${MAX_ZIGBEE_LIGHTS})</span>`
@@ -422,7 +469,7 @@ function renderTv(tv, areas, showPriority) {
   const targetRow = zigbee.available || isZigbee
     ? `<div class="field"><span class="label">Lights</span><div>`
       + `<select data-target aria-label="Lights"><option value="hue">Hue entertainment area</option>`
-      + `<option value="zigbee"${isZigbee ? " selected" : ""}>Zigbee lamps (Home Assistant)</option>`
+      + `<option value="zigbee"${isZigbee ? " selected" : ""}>Zigbee lamps</option>`
       + `</select></div></div>`
     : "";
   const lights = (tv.lights && tv.lights.length)
@@ -549,7 +596,7 @@ function renderTv(tv, areas, showPriority) {
 }
 
 async function refresh() {
-  await Promise.all([loadStatus(), loadBridges(), loadHomeAssistant(), loadZigbee()]);
+  await Promise.all([loadStatus(), loadBridges(), loadHomeAssistant(), loadZigbee2Mqtt(), loadZigbee()]);
   renderZigbeeState();
   await loadTvs();
   // First-run convenience: scan for bridges automatically when none are configured yet.

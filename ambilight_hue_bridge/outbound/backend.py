@@ -146,7 +146,7 @@ class HueBridgeBackend:
 
 
 class ZigbeeBackend:
-    """Streams straight to Zigbee lamps through ZHA's Ziggurat server, without a Hue bridge."""
+    """Streams straight to Zigbee lamps through ZHA or Zigbee2MQTT, without a Hue bridge."""
 
     def __init__(
         self,

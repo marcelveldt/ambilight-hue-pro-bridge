@@ -72,3 +72,8 @@ PAIR_DEVICE_TYPE: Final = "ambilight_hue_bridge#bridge"
 # ~1 Hz v1 path for that lamp. This is configurable per virtual light and likely needs
 # tuning against real TV firmware (see docs/ARCHITECTURE.md, risk #1 / M0 capture).
 STREAMING_LIGHT_MODEL_ID: Final = "LCX004"
+
+# Frame rate limits of streams through Zigbee2MQTT. The default stays well below the 25 Hz of a
+# Hue bridge, as the coordinator also serves every other Zigbee device; the lamps fade in between.
+DEFAULT_ZIGBEE2MQTT_RATE_HZ: Final = 10
+MAX_ZIGBEE2MQTT_RATE_HZ: Final = 25

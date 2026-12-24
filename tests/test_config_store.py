@@ -126,6 +126,8 @@ def test_zigbee_target_roundtrip(tmp_path: Path) -> None:
     )
     store.config.home_assistant.url = "http://homeassistant.local:8123"
     store.config.home_assistant.token = "token"
+    store.config.zigbee2mqtt.url = "ws://192.0.2.10:9999"
+    store.config.zigbee2mqtt.max_rate_hz = 15
     store.save()
     assert "target: zigbee" in path.read_text(encoding="utf-8")
 
@@ -137,6 +139,8 @@ def test_zigbee_target_roundtrip(tmp_path: Path) -> None:
     ]
     assert config.home_assistant.url == "http://homeassistant.local:8123"
     assert config.home_assistant.token == "token"
+    assert config.zigbee2mqtt.url == "ws://192.0.2.10:9999"
+    assert config.zigbee2mqtt.max_rate_hz == 15
 
 
 def test_load_old_config_defaults_to_the_hue_target(tmp_path: Path) -> None:
@@ -158,6 +162,7 @@ users:
     assert config.users[0].zigbee_lights == []
     assert config.home_assistant.url == ""
     assert config.home_assistant.token == ""
+    assert config.zigbee2mqtt.url == ""
 
 
 def test_zigbee_lamp_from_before_gradient_zones_loads_as_one_segment(tmp_path: Path) -> None:

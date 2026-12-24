@@ -1943,3 +1943,16 @@ async def test_waiting_for_a_zigbee_lane_is_not_a_denial(tmp_path: Path, monkeyp
     await _pump(engine, ["high", "peer", "low", "third"], 10)
     assert engine.stream_owners == {"high", "peer"}
     await engine.stop()
+
+
+def test_zigbee2mqtt_caps_the_frame_rate(tmp_path: Path) -> None:
+    """The Zigbee2MQTT limit caps an entertainment TV's rate, and only while it is in use."""
+    store = _zigbee_store(tmp_path)
+    engine = _zigbee_engine(store)
+    owner = store.config.users[0].username
+    engine._fast_tvs.add(owner)
+    uncapped = engine._zigbee_rate(owner)
+    store.config.zigbee2mqtt.max_rate_hz = 7
+    assert engine._zigbee_rate(owner) == uncapped
+    store.config.zigbee2mqtt.url = "ws://192.0.2.10:9999"
+    assert engine._zigbee_rate(owner) == 7
