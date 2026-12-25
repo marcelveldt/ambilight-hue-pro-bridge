@@ -20,7 +20,8 @@ dependencies = [
   # checkout (see scripts/setup.sh); CI/users get it from PyPI. >=0.6.2 for changing a
   # Zigbee entertainment session's frame rate while it streams (the Zigbee lanes), for
   # detecting lamps another app streams to, and for Zigbee streams running side by side.
-  "hue-entertainment>=0.6.2",
+  # >=0.7.0 for the Zigbee2MQTT backend.
+  "hue-entertainment>=0.7.0",
   # Hue-style self-signed TLS cert for the HTTPS listener (newer TVs connect over TLS).
   "cryptography>=42",
   # mDNS/DNS-SD advertisement of _hue._tcp so newer Hue clients can also discover us.

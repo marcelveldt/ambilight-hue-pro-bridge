@@ -1017,3 +1017,29 @@ async def test_home_assistant_token_is_write_only(aiohttp_client, web_setup, mon
     assert (await resp.json())["error"] == (
         "Enter the full address, starting with http:// or https://."
     )
+
+
+async def test_zigbee2mqtt_settings(aiohttp_client, web_setup) -> None:
+    """The Zigbee2MQTT address is normalized and stored; bad values are refused unchanged."""
+    app, store = web_setup
+    client = await aiohttp_client(app)
+    assert await (await client.get("/cfg/zigbee2mqtt")).json() == {"url": "", "max_rate_hz": 10}
+
+    resp = await client.put("/cfg/zigbee2mqtt", json={"url": "192.0.2.10", "max_rate_hz": 15})
+    assert await resp.json() == {"url": "ws://192.0.2.10:9999", "max_rate_hz": 15}
+    assert store.config.zigbee2mqtt.url == "ws://192.0.2.10:9999"
+
+    for body in (
+        {"url": "http://192.0.2.10"},
+        {"max_rate_hz": 0},
+        {"max_rate_hz": 26},
+        {"max_rate_hz": True},
+        {"max_rate_hz": "5"},
+        {"url": "192.0.2.99", "max_rate_hz": 99},
+    ):
+        assert (await client.put("/cfg/zigbee2mqtt", json=body)).status == 400
+    assert store.config.zigbee2mqtt.url == "ws://192.0.2.10:9999"
+    assert store.config.zigbee2mqtt.max_rate_hz == 15
+
+    resp = await client.put("/cfg/zigbee2mqtt", json={"url": ""})
+    assert (await resp.json())["url"] == ""

@@ -494,7 +494,17 @@ class Engine:
         )
 
     def _zigbee_rate(self, owner: str) -> float:
-        """Return the frame rate of a Zigbee TV's stream: its lane's, capped for a REST-only TV."""
+        """
+        Return the frame rate of a Zigbee TV's stream.
+
+        It is its lane's, capped for a REST-only TV and by the Zigbee2MQTT rate limit.
+        """
+        rate = self._lane_rate(owner)
+        settings = self._store.config.zigbee2mqtt
+        return min(rate, settings.max_rate_hz) if settings.url else rate
+
+    def _lane_rate(self, owner: str) -> float:
+        """Return the frame rate a Zigbee TV's lane allows, capped for a REST-only TV."""
         if owner not in self._fast_tvs:
             return _ZIGBEE_REST_RATE_HZ
         slot = self._owned_slot(owner)

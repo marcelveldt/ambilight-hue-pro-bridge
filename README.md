@@ -9,6 +9,7 @@ place and passes the TV's colours on to your lights, wherever they are:
 |---|---|
 | A **Hue bridge**, the square V2 or the new Pro | An entertainment area in the Hue app |
 | **Zigbee in Home Assistant**, no Hue bridge at all | ZHA running on [Ziggurat](https://github.com/zigpy/ziggurat), and Hue colour lamps that support entertainment |
+| **Zigbee2MQTT**, no Hue bridge at all | Its `hue_entertainment_bridge` extension, and Hue colour lamps that support entertainment |
 
 Gradient lights (a Signe or a gradient lightstrip) show a colour per zone, and several TVs can each
 have their own lights.
@@ -67,6 +68,16 @@ where the TV looks for a Hue bridge. Settings are kept in `/data`.
 - The lamps go back to how they were when the TV stops.
 - When another app (such as Music Assistant's Hue Lights Sync) uses one of the lamps, the TV waits
   and tries again every minute.
+
+### Lamps on Zigbee2MQTT
+
+- Install the
+  [hue_entertainment_bridge](https://github.com/Koenkk/zigbee2mqtt-user-extensions/tree/main/unstable/hue_entertainment_bridge)
+  extension in Zigbee2MQTT, and put this bridge's IP address in its `ALLOWED_CLIENTS`.
+- In the web UI, enter the address of the machine that runs Zigbee2MQTT under **Zigbee2MQTT**. The
+  lamps then come from Zigbee2MQTT instead of ZHA; clear the address to go back.
+- **Max. frames/s** limits the load on your Zigbee coordinator. It starts at 10, and the lamps fade
+  in between. Raise it (up to 25) only while the rest of your Zigbee network stays responsive.
 
 ## Several TVs
 

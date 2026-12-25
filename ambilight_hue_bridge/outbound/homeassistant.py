@@ -1,4 +1,9 @@
-"""Home Assistant websocket client: the ZHA lamps and Ziggurat server of the Zigbee target."""
+"""
+The lamps and streaming server of the Zigbee target.
+
+They come from Home Assistant's ZHA (on Ziggurat) over its websocket API or, when its address is
+set, from the Hue entertainment extension of Zigbee2MQTT.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +15,12 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 import orjson
+from hue_entertainment.zigbee import ZigguratError
+from hue_entertainment.zigbee.zigbee2mqtt import list_lights
 
 if TYPE_CHECKING:
+    from hue_entertainment import Zigbee2MqttLight
+
     from ambilight_hue_bridge.config.store import ConfigStore
 
 LOGGER = logging.getLogger(__name__)
@@ -25,6 +34,9 @@ _COLOR_MODES = frozenset({"xy", "hs", "rgb", "rgbw", "rgbww"})
 # Only Hue lamps with Hue's entertainment cluster (on endpoint 11) can be streamed to.
 _ENTERTAINMENT_ENDPOINT = "11"
 _ENTERTAINMENT_CLUSTER = "0xfc01"
+# Zigbee2MQTT's extension does not report color support, but Hue's white (ambiance) lamps have
+# model ids of their own: LWB010, LTW001, LTG002, ...
+_WHITE_MODEL_PREFIXES = ("LT", "LW")
 
 
 class HomeAssistantError(Exception):
@@ -60,15 +72,26 @@ class HomeAssistantClient:
 
     @property
     def available(self) -> bool:
-        """Return True when a Home Assistant connection is set up (add-on or configured)."""
-        return self._connection() is not None
+        """Return True when Zigbee2MQTT or a Home Assistant connection is set up."""
+        return bool(self.zigbee2mqtt_url) or self._connection() is not None
+
+    @property
+    def zigbee2mqtt_url(self) -> str:
+        """Return the address of the Zigbee2MQTT extension to use instead of ZHA, or ""."""
+        return self._store.config.zigbee2mqtt.url
 
     async def hue_lights(self) -> list[ZhaLight]:
         """
-        Return the Hue color lights in ZHA that support entertainment, sorted by area and name.
+        Return the Hue color lights that support entertainment, sorted by area and name.
 
-        :raises HomeAssistantError: When Home Assistant or ZHA is unavailable.
+        :raises HomeAssistantError: When Home Assistant, ZHA or Zigbee2MQTT is unavailable.
         """
+        if self.zigbee2mqtt_url:
+            return [
+                ZhaLight(ieee=light.ieee, nwk=light.nwk, name=light.name, model=light.model)
+                for light in await self._zigbee2mqtt_lights()
+                if light.entertainment and not light.model.upper().startswith(_WHITE_MODEL_PREFIXES)
+            ]
         devices, states, areas = await self._call(
             "zha/devices", "get_states", "config/area_registry/list"
         )
@@ -109,19 +132,24 @@ class HomeAssistantClient:
 
     async def ziggurat_url(self) -> str | None:
         """
-        Return the websocket URL of ZHA's Ziggurat server, or None when ZHA uses another radio.
+        Return the websocket URL to stream to, or None when ZHA does not run on Ziggurat.
 
         :raises HomeAssistantError: When Home Assistant or ZHA is unavailable.
         """
+        if self.zigbee2mqtt_url:
+            return self.zigbee2mqtt_url
         (settings,) = await self._call("zha/network/settings")
         return _ziggurat_path(settings)
 
     async def stream_info(self) -> tuple[str | None, dict[str, int]]:
         """
-        Return ZHA's Ziggurat server URL (None for another radio) and the network address per IEEE.
+        Return the :meth:`ziggurat_url` and the network address per IEEE.
 
-        :raises HomeAssistantError: When Home Assistant or ZHA is unavailable.
+        :raises HomeAssistantError: When Home Assistant, ZHA or Zigbee2MQTT is unavailable.
         """
+        if self.zigbee2mqtt_url:
+            lights = await self._zigbee2mqtt_lights()
+            return self.zigbee2mqtt_url, {light.ieee: light.nwk for light in lights}
         settings, devices = await self._call("zha/network/settings", "zha/devices")
         addresses: dict[str, int] = {}
         for device in devices:
@@ -129,6 +157,19 @@ class HomeAssistantClient:
             if nwk is not None:
                 addresses[str(device.get("ieee", "")).lower()] = nwk
         return _ziggurat_path(settings), addresses
+
+    async def _zigbee2mqtt_lights(self) -> list[Zigbee2MqttLight]:
+        """Return the Hue lamps the Zigbee2MQTT extension lists."""
+        try:
+            lights: list[Zigbee2MqttLight] = await list_lights(self.zigbee2mqtt_url)
+        except ZigguratError as err:
+            LOGGER.warning("%s", err)
+            msg = (
+                f"Can't reach the Zigbee2MQTT extension at {self.zigbee2mqtt_url}. Is it "
+                "installed, and is this bridge in its ALLOWED_CLIENTS?"
+            )
+            raise HomeAssistantError(msg) from err
+        return lights
 
     def _connection(self) -> tuple[str, str] | None:
         """Return the (websocket URL, token) to connect with, or None when not set up."""

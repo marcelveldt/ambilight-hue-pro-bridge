@@ -7,7 +7,11 @@ from enum import StrEnum
 
 from mashumaro.mixins.yaml import DataClassYAMLMixin
 
-from ambilight_hue_bridge.const import DEFAULT_STREAM_RATE_HZ, STREAMING_LIGHT_MODEL_ID
+from ambilight_hue_bridge.const import (
+    DEFAULT_STREAM_RATE_HZ,
+    DEFAULT_ZIGBEE2MQTT_RATE_HZ,
+    STREAMING_LIGHT_MODEL_ID,
+)
 
 
 class StreamTarget(StrEnum):
@@ -133,6 +137,16 @@ class HomeAssistantSettings:
 
 
 @dataclass
+class Zigbee2MqttSettings:
+    """The Zigbee2MQTT extension the Zigbee lamps are streamed through instead of ZHA."""
+
+    # Websocket URL of the extension, e.g. ws://192.0.2.10:9999 ("" => use ZHA).
+    url: str = ""
+    # Most frames per second to send: every frame takes coordinator time from the other devices.
+    max_rate_hz: int = DEFAULT_ZIGBEE2MQTT_RATE_HZ
+
+
+@dataclass
 class Config(DataClassYAMLMixin):
     """Top-level persisted configuration."""
 
@@ -142,3 +156,4 @@ class Config(DataClassYAMLMixin):
     # id of the real bridge currently streamed to (empty => first configured bridge).
     active_real_bridge: str = ""
     home_assistant: HomeAssistantSettings = field(default_factory=HomeAssistantSettings)
+    zigbee2mqtt: Zigbee2MqttSettings = field(default_factory=Zigbee2MqttSettings)

@@ -12,6 +12,7 @@ import aiohttp
 from aiohttp import web
 from hue_entertainment import discover_bridges
 from hue_entertainment.zigbee import ZigguratError, read_segment_counts
+from hue_entertainment.zigbee.zigbee2mqtt import normalize_url
 
 from ambilight_hue_bridge.config.models import (
     CachedArea,
@@ -19,7 +20,11 @@ from ambilight_hue_bridge.config.models import (
     StreamTarget,
     ZigbeeLightRef,
 )
-from ambilight_hue_bridge.const import MAX_STREAM_SMOOTHING, MAX_ZIGBEE_LIGHTS
+from ambilight_hue_bridge.const import (
+    MAX_STREAM_SMOOTHING,
+    MAX_ZIGBEE2MQTT_RATE_HZ,
+    MAX_ZIGBEE_LIGHTS,
+)
 from ambilight_hue_bridge.identity import bridge_id
 from ambilight_hue_bridge.outbound.controller import (
     active_bridge,
@@ -114,6 +119,8 @@ class WebServer:
                 web.get("/cfg/zigbee/lights", self._handle_zigbee_lights),
                 web.get("/cfg/homeassistant", self._handle_home_assistant),
                 web.put("/cfg/homeassistant", self._handle_update_home_assistant),
+                web.get("/cfg/zigbee2mqtt", self._handle_zigbee2mqtt),
+                web.put("/cfg/zigbee2mqtt", self._handle_update_zigbee2mqtt),
                 web.get("/cfg/discover", self._handle_discover),
                 web.get("/cfg/bridges", self._handle_bridges),
                 web.post("/cfg/bridges/pair", self._handle_pair),
@@ -294,7 +301,7 @@ class WebServer:
         return areas
 
     async def _handle_zigbee_lights(self, _request: web.Request) -> web.StreamResponse:
-        """List the Hue color lights in ZHA a TV can stream to directly, or why there are none."""
+        """List the Zigbee Hue color lights a TV can stream to directly, or why there are none."""
         try:
             url = await self._home_assistant.ziggurat_url()
             lights = await self._home_assistant.hue_lights() if url else []
@@ -395,6 +402,38 @@ class WebServer:
             settings.token = ""
         self._store.save()
         return web.json_response(self._home_assistant_dict())
+
+    async def _handle_zigbee2mqtt(self, _request: web.Request) -> web.StreamResponse:
+        """Return the Zigbee2MQTT extension's address and frame rate limit."""
+        return web.json_response(self._zigbee2mqtt_dict())
+
+    async def _handle_update_zigbee2mqtt(self, request: web.Request) -> web.StreamResponse:
+        """Set the Zigbee2MQTT extension's address and/or rate limit; an empty URL uses ZHA."""
+        body = await _read_json(request)
+        settings = self._store.config.zigbee2mqtt
+        url, rate = settings.url, settings.max_rate_hz
+        if "url" in body:
+            url = str(body["url"] or "").strip()
+            try:
+                url = normalize_url(url) if url else ""
+            except ValueError:
+                return web.json_response(
+                    {"error": "Enter the IP address or host name of Zigbee2MQTT."}, status=400
+                )
+        if "max_rate_hz" in body:
+            rate = body["max_rate_hz"]
+            if type(rate) is not int or not 1 <= rate <= MAX_ZIGBEE2MQTT_RATE_HZ:
+                return web.json_response(
+                    {"error": f"max_rate_hz must be between 1 and {MAX_ZIGBEE2MQTT_RATE_HZ}."},
+                    status=400,
+                )
+        url_changed = url != settings.url
+        settings.url, settings.max_rate_hz = url, rate
+        self._store.save()
+        for user in self._store.config.users:
+            if user.target is StreamTarget.ZIGBEE:
+                await self._notify_engine(user.username, rebuild=url_changed, policy_changed=True)
+        return web.json_response(self._zigbee2mqtt_dict())
 
     @web.middleware
     async def _home_assistant_only(
@@ -514,6 +553,11 @@ class WebServer:
             "url": settings.url,
             "token_set": bool(settings.token),
         }
+
+    def _zigbee2mqtt_dict(self) -> dict[str, Any]:
+        """Build the JSON representation of the Zigbee2MQTT settings."""
+        settings = self._store.config.zigbee2mqtt
+        return {"url": settings.url, "max_rate_hz": settings.max_rate_hz}
 
     def _bridge_dict(self, bridge: RealBridge) -> dict[str, Any]:
         """Build the JSON representation of a real bridge for the UI."""

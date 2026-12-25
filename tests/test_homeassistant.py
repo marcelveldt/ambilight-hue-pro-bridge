@@ -285,3 +285,74 @@ def test_addon_uses_the_supervisor_proxy(tmp_path: Path, monkeypatch: pytest.Mon
 def test_websocket_url(url: str, expected: str) -> None:
     """A Home Assistant base URL maps to its websocket API URL."""
     assert _websocket_url(url) == expected
+
+
+_Z2M_DEVICES = [
+    {
+        "ieee": "0x0017880106932fb4",
+        "nwk": 0x1A2B,
+        "name": "TV right",
+        "model": "915005733701",
+        "entertainment": True,
+    },
+    {
+        "ieee": "0x0017880106407983",
+        "nwk": 0x3C4D,
+        "name": "Old bulb",
+        "model": "LCT001",
+        "entertainment": False,
+    },
+    {
+        "ieee": "0x0017880106400001",
+        "nwk": 0x5E6F,
+        "name": "White spot",
+        "model": "LTG002",
+        "entertainment": True,
+    },
+]
+
+
+@pytest.fixture
+async def z2m_url(aiohttp_server) -> str:
+    """Return the address of a fake Zigbee2MQTT extension listing three Hue lamps."""
+
+    async def devices(_request: web.Request) -> web.Response:
+        return web.json_response(_Z2M_DEVICES)
+
+    app = web.Application()
+    app.router.add_get("/devices", devices)
+    server = await aiohttp_server(app)
+    return f"ws://{server.host}:{server.port}"
+
+
+def _z2m_client(tmp_path: Path, url: str) -> HomeAssistantClient:
+    store = ConfigStore(tmp_path / "config.yaml")
+    store.config.zigbee2mqtt.url = url
+    return HomeAssistantClient(store)
+
+
+async def test_zigbee2mqtt_replaces_zha(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, z2m_url: str
+) -> None:
+    """With a Zigbee2MQTT address, lamps and stream come from there, without Home Assistant."""
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    client = _z2m_client(tmp_path, z2m_url)
+    assert client.available is True
+    assert await client.ziggurat_url() == z2m_url
+    assert await client.hue_lights() == [
+        ZhaLight(ieee="00:17:88:01:06:93:2f:b4", nwk=0x1A2B, name="TV right", model="915005733701")
+    ]
+    url, addresses = await client.stream_info()
+    assert url == z2m_url
+    assert addresses["00:17:88:01:06:93:2f:b4"] == 0x1A2B
+
+
+async def test_unreachable_zigbee2mqtt_raises_a_readable_error(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    """An extension that does not answer is reported as such, not as a ZHA problem."""
+    client = _z2m_client(tmp_path, f"ws://127.0.0.1:{unused_tcp_port}")
+    with pytest.raises(HomeAssistantError, match="Zigbee2MQTT extension"):
+        await client.hue_lights()
+    with pytest.raises(HomeAssistantError, match="Zigbee2MQTT extension"):
+        await client.stream_info()
